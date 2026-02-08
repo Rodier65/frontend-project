@@ -1,0 +1,6 @@
+# Ignore All 
+node_modules
+dist
+.dockerignore
+Dockerfile
+.git

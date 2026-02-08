@@ -1,0 +1,15 @@
+body {
+  font-family: Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background-color: rgb(24, 32, 20);
+  background-image: url('../images/background.jpg');
+}
+
+h1 {
+  color: rgb(255, 255, 255);
+  background-color: blue;
+  text-align: center;
+  margin-top: 40px auto;
+  padding: 10px;
+}

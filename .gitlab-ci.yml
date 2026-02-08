@@ -1,0 +1,97 @@
+stages:
+  - lint
+  - test
+  - build
+  - security
+  - deploy
+
+
+variables:
+  CI_REGISTRY_IMAGE: "rodier65/carine-prod"
+  IMAGE_TAG: "latest"
+  IMAGE_NAME: "$CI_REGISTRY_IMAGE:$IMAGE_TAG"
+  DOCKER_TLS_CERTDIR: ""
+
+lint-job:
+  stage: lint
+  image: node:20
+  script:
+    - cd frontend
+    - npm ci --cache .npm --prefer-offline
+    - npm run lint  
+
+test-job:
+  stage: test
+  image: node:20
+  script:
+    - cd frontend
+    - npm ci
+    - npm audit fix || true
+    - npm test -- --watchAll=false
+    - npm audit --audit-level=high || true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_COMMIT_BRANCH == "merge_requests"'
+
+build-and-push:
+  stage: build
+  image: docker:28.3.2
+  services:
+    - docker:28.3.2-dind
+  script:
+    - cd frontend
+    - echo "Logging in to Docker-registry....."
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin
+    - echo "Building Docker image..."
+    - docker build -t $IMAGE_NAME .
+    - echo "Scanning image for vulnerabilities..."
+    - docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.1 image $IMAGE_NAME
+     --severity HIGH,CRITICAL --exit-code 1
+    - echo "Pushing image to Docker-registry..."
+    - docker push $IMAGE_NAME
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+
+deploy-production:
+  stage: deploy
+  image: alpine:latest
+  variables:
+    DEPLOY_ENV: "production"
+    DEPLOY_IP: "${IP_PROD}"
+    DEPLOY_USER: "${USER_PROD}"
+  environment:
+    name: production
+    url: $URL_PROD
+  before_script:
+    - apk add --no-cache docker openssh-client
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+    - chmod 600 ~/.ssh/id_rsa
+    - eval $(ssh-agent -s)
+    - ssh-add ~/.ssh/id_rsa
+    - ssh-keyscan $DEPLOY_IP >> ~/.ssh/known_hosts
+    - chmod 644 ~/.ssh/known_hosts
+  script:
+    - echo "Deploying to production server..."
+    - ssh $DEPLOY_USER@$DEPLOY_IP "mkdir -p /home/$DEPLOY_USER/opt"
+    - pwd
+    - ls -l 
+    - scp docker-compose.yml $DEPLOY_USER@$DEPLOY_IP:/home/$DEPLOY_USER/opt/docker-compose.yml
+    - ssh $DEPLOY_USER@$DEPLOY_IP "
+          cd /home/$DEPLOY_USER/opt/ && 
+          docker network create carine-network || true &&
+          docker compose pull &&
+          docker compose down --remove-orphans &&
+           docker rm -f react-frontend-prod || true &&
+          docker compose up -d --build "
+  dependencies:
+    - build-and-push
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  when: manual
+               
+      
+  
